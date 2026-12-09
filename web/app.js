@@ -778,6 +778,25 @@ function makeLoraRow(item) {
   const v = item.strength;
   str.value = (v === null || v === undefined || v === '') ? '' : v;
 
+  // 只在「填了名字、强度还空着」的时候补 1：
+  // 已填的强度不动，清空名字再把强度还原成空（不留一个孤零零的数字）
+  const autoStrength = () => {
+    const named = !!name.value.trim();
+    if (named && String(str.value).trim() === '') {
+      str.value = '1';
+      row.dataset.autoStr = '1';
+      return;
+    }
+    // 名字被清空、而强度还是自动补的那个 1：一起清掉，别留孤零零的数字
+    if (!named && row.dataset.autoStr === '1' && String(str.value).trim() === '1') {
+      str.value = '';
+      delete row.dataset.autoStr;
+    }
+  };
+  name.addEventListener('input', autoStrength);
+  str.addEventListener('blur', autoStrength);
+  str.addEventListener('input', () => { delete row.dataset.autoStr; });
+
   row.appendChild(name);
   row.appendChild(str);
   return row;
@@ -792,7 +811,7 @@ function makeLoraAdd() {
   btn.addEventListener('click', () => {
     const box = $('#loraList');
     const wrap = box.querySelector('.lora-add-row');
-    const row = makeLoraRow({ name: '', strength: 1 });
+    const row = makeLoraRow({ name: '', strength: null });
     box.insertBefore(row, wrap || null);
     row.querySelector('.lora-name').focus();
     box.scrollTop = box.scrollHeight;
@@ -805,8 +824,7 @@ function renderLoras(loras) {
   box.textContent = '';
   const list = Array.isArray(loras) ? loras.filter((l) => l && l.name) : [];
   if (!list.length) {
-    // 没有 Lora 时给一行空白占位：强度默认 1，用户直接在这行填名字就能用
-    box.appendChild(makeLoraRow({ name: '', strength: 1 }));
+    box.appendChild(makeLoraRow({ name: '', strength: null }));
   } else {
     list.forEach((it) => box.appendChild(makeLoraRow(it)));
   }
