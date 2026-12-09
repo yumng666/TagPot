@@ -805,7 +805,8 @@ function renderLoras(loras) {
   box.textContent = '';
   const list = Array.isArray(loras) ? loras.filter((l) => l && l.name) : [];
   if (!list.length) {
-    box.appendChild(makeLoraRow({ name: '', strength: null }));
+    // 没有 Lora 时给一行空白占位：强度默认 1，用户直接在这行填名字就能用
+    box.appendChild(makeLoraRow({ name: '', strength: 1 }));
   } else {
     list.forEach((it) => box.appendChild(makeLoraRow(it)));
   }
@@ -820,7 +821,8 @@ function collectLoras() {
   $('#loraList').querySelectorAll('.lora-item').forEach((row) => {
     const name = row.querySelector('.lora-name').value.trim();
     if (!name) return;
-    const raw = Number(row.querySelector('.lora-str').value);
+    const txt = String(row.querySelector('.lora-str').value || '').trim();
+    const raw = txt === '' ? 1 : Number(txt);   // 留空视为默认强度 1
     out.push({ name, strength: isFinite(raw) ? raw : 1 });
   });
   return out;

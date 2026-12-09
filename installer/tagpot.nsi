@@ -8,7 +8,7 @@ Unicode true
 
 !define APPNAME     "Tag Pot"
 !define APPEXE      "TagPot.exe"
-!define APPVERSION  "1.1.6"
+!define APPVERSION  "1.1.7"
 !define PUBLISHER   "yumng666"
 !define UNINSTKEY   "Software\Microsoft\Windows\CurrentVersion\Uninstall\TagPot"
 
