@@ -492,11 +492,19 @@ def folder_vocab(folder):
         return hit[1]
 
     counts = {"models": {}, "loras": {}, "strengths": {}}
+    by_name = {}                     # lora 名字 → 用过的强度集合
 
     def add(bucket, value):
         if value is None or value == "":
             return
         counts[bucket][value] = counts[bucket].get(value, 0) + 1
+
+    def add_pair(name, strength):
+        add("loras", name)
+        if isinstance(strength, (int, float)):
+            val = round(float(strength), 4)
+            add("strengths", val)
+            by_name.setdefault(name, set()).add(val)
 
     for name in names:
         fp = os.path.join(folder, name)
@@ -507,12 +515,8 @@ def folder_vocab(folder):
         add("models", (g.get("model") or "").strip())
         for lora in (g.get("loras") or []):
             nm = (lora.get("name") or "").strip()
-            if not nm:
-                continue
-            add("loras", nm)
-            st_v = lora.get("strength")
-            if isinstance(st_v, (int, float)):
-                add("strengths", round(float(st_v), 4))
+            if nm:
+                add_pair(nm, lora.get("strength"))
 
     # 标注里属于「本文件夹直接包含的图片」的那些（dirname 必须完全一致）
     # 标注键里的路径可能是 / 与 \ 混写，这里统一规范化后再比
@@ -532,18 +536,16 @@ def folder_vocab(folder):
             if not isinstance(lora, dict):
                 continue
             nm = (lora.get("name") or "").strip()
-            if not nm:
-                continue
-            add("loras", nm)
-            st_v = lora.get("strength")
-            if isinstance(st_v, (int, float)):
-                add("strengths", round(float(st_v), 4))
+            if nm:
+                add_pair(nm, lora.get("strength"))
 
     # 名称按出现次数降序（常用的排前面），次数相同按字母序
     models = [k for k, _ in sorted(counts["models"].items(), key=lambda kv: (-kv[1], kv[0]))]
     loras = [k for k, _ in sorted(counts["loras"].items(), key=lambda kv: (-kv[1], kv[0]))]
     strengths = sorted(counts["strengths"].keys())
-    data = {"models": models, "loras": loras, "strengths": strengths}
+    strength_map = {k: sorted(v) for k, v in by_name.items() if v}
+    data = {"models": models, "loras": loras, "strengths": strengths,
+            "strengthMap": strength_map}
     if len(_vocab_cache) > 500:
         _vocab_cache.clear()
     _vocab_cache[folder] = (sig, data)

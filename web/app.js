@@ -756,14 +756,15 @@ function stopPoll() {
 /* ------------------------------------------------------------ 弹窗 */
 /* ------------------------------------------------------------ 选项选择器（同文件夹词表） */
 async function loadVocab(path) {
-  S.vocab = { models: [], loras: [], strengths: [] };
+  S.vocab = { models: [], loras: [], strengths: [], strengthMap: {} };
   S.vocabLoading = true;
   try {
     const v = await api('/api/genvocab?path=' + enc(path));
     S.vocab = {
       models: v.models || [],
       loras: v.loras || [],
-      strengths: v.strengths || []
+      strengths: v.strengths || [],
+      strengthMap: v.strengthMap || {}
     };
   } catch (e) {
     /* 取不到就当成空词表：单击不弹，直接手输 */
@@ -829,14 +830,18 @@ function showPicker(input, items) {
  * 给输入框挂上「单击弹选项 / 双击转手输」的行为。
  * kind: 'model' | 'lora' | 'strength'
  */
-function attachPicker(input, kind) {
+function attachPicker(input, kind, nameOf) {
   let timer = 0;
 
   const options = () => {
     if (!S.vocab) return [];
     if (kind === 'model') return S.vocab.models || [];
     if (kind === 'lora') return S.vocab.loras || [];
-    return (S.vocab.strengths || []).map((v) => String(v));
+    // 强度跟随同行的 Lora 名字：只列这个名字用过的值；没名字就不出选项
+    const nm = nameOf ? String(nameOf() || '').trim() : '';
+    if (!nm) return [];
+    const used = (S.vocab.strengthMap || {})[nm] || [];
+    return used.map((v) => String(v));
   };
 
   input.addEventListener('click', () => {
@@ -918,7 +923,7 @@ function makeLoraRow(item) {
   str.addEventListener('input', () => { delete row.dataset.autoStr; });
 
   attachPicker(name, 'lora');
-  attachPicker(str, 'strength');
+  attachPicker(str, 'strength', () => name.value);
 
   row.appendChild(name);
   row.appendChild(str);
