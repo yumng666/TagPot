@@ -28,7 +28,9 @@ const S = {
   timer: null,
   selEl: null,
   chaseRaf: 0,
-  chaseUntil: 0
+  chaseUntil: 0,
+  vocab: null,          // 当前文件夹的模型 / Lora / 强度词表（检测值 + 标注值）
+  vocabLoading: false
 };
 
 /* ------------------------------------------------------------ HTTP */
@@ -752,6 +754,124 @@ function stopPoll() {
 }
 
 /* ------------------------------------------------------------ 弹窗 */
+/* ------------------------------------------------------------ 选项选择器（同文件夹词表） */
+async function loadVocab(path) {
+  S.vocab = { models: [], loras: [], strengths: [] };
+  S.vocabLoading = true;
+  try {
+    const v = await api('/api/genvocab?path=' + enc(path));
+    S.vocab = {
+      models: v.models || [],
+      loras: v.loras || [],
+      strengths: v.strengths || []
+    };
+  } catch (e) {
+    /* 取不到就当成空词表：单击不弹，直接手输 */
+  } finally {
+    S.vocabLoading = false;
+  }
+}
+
+let _pickEl = null;
+
+function pickerEl() {
+  if (_pickEl) return _pickEl;
+  const box = document.createElement('div');
+  box.className = 'gen-pick';
+  box.id = 'genPick';
+  box.hidden = true;
+  document.body.appendChild(box);
+  _pickEl = box;
+  return box;
+}
+
+function closeGenPicker() {
+  if (_pickEl && !_pickEl.hidden) _pickEl.hidden = true;
+}
+
+function placePicker(input) {
+  const box = pickerEl();
+  const r = input.getBoundingClientRect();
+  const h = Math.min(box.scrollHeight, 320);
+  let top = r.bottom + 6;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+  box.style.left = Math.round(r.left) + 'px';
+  box.style.top = Math.round(top) + 'px';
+  box.style.minWidth = Math.round(r.width) + 'px';
+}
+
+function showPicker(input, items) {
+  const box = pickerEl();
+  box.textContent = '';
+  if (!items.length) {
+    box.hidden = true;
+    return;
+  }
+  items.slice(0, 300).forEach((value) => {
+    const row = document.createElement('div');
+    row.className = 'gen-pick-item';
+    row.textContent = String(value);
+    // 用 mousedown：先于输入框失焦，避免刚点就被 blur 收走
+    row.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      input.value = String(value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      closeGenPicker();
+      input.focus();
+    });
+    box.appendChild(row);
+  });
+  box.hidden = false;
+  placePicker(input);
+}
+
+/**
+ * 给输入框挂上「单击弹选项 / 双击转手输」的行为。
+ * kind: 'model' | 'lora' | 'strength'
+ */
+function attachPicker(input, kind) {
+  let timer = 0;
+
+  const options = () => {
+    if (!S.vocab) return [];
+    if (kind === 'model') return S.vocab.models || [];
+    if (kind === 'lora') return S.vocab.loras || [];
+    return (S.vocab.strengths || []).map((v) => String(v));
+  };
+
+  input.addEventListener('click', () => {
+    if (input.dataset.manual === '1') return;   // 已双击进入手输模式
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (input.dataset.manual === '1') return;
+      showPicker(input, options());
+    }, 240);
+  });
+
+  input.addEventListener('dblclick', () => {
+    clearTimeout(timer);
+    input.dataset.manual = '1';
+    input.title = '手动输入模式（重新打开弹窗恢复选择器）';
+    closeGenPicker();
+    input.select();
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeGenPicker();
+  });
+}
+
+document.addEventListener('mousedown', (e) => {
+  const box = pickerEl();
+  if (box.hidden) return;
+  if (box.contains(e.target)) return;
+  if (e.target.closest && e.target.closest('.gen-input')) return;
+  closeGenPicker();
+}, true);
+
+window.addEventListener('resize', closePicker);
+window.addEventListener('scroll', closePicker, true);
+
 /* ------------------------------------------------------------ 生成参数（模型 / Lora） */
 const LORA_PLUS_SVG =
   '<svg viewBox="0 0 12 12" fill="none"><path d="M6 1.7v8.6M1.7 6h8.6" stroke="currentColor"'
@@ -796,6 +916,9 @@ function makeLoraRow(item) {
   name.addEventListener('input', autoStrength);
   str.addEventListener('blur', autoStrength);
   str.addEventListener('input', () => { delete row.dataset.autoStr; });
+
+  attachPicker(name, 'lora');
+  attachPicker(str, 'strength');
 
   row.appendChild(name);
   row.appendChild(str);
@@ -844,6 +967,14 @@ function collectLoras() {
     out.push({ name, strength: isFinite(raw) ? raw : 1 });
   });
   return out;
+}
+
+let _modelPicked = false;
+
+function bindModelPicker() {
+  if (_modelPicked) return;
+  _modelPicked = true;
+  attachPicker($('#mModel'), 'model');
 }
 
 function fillGen(gen) {
@@ -917,6 +1048,9 @@ async function showModal(i) {
   $('#mState').classList.remove('on');
   resetGen();
 
+  bindModelPicker();
+  loadVocab(it.path);        // 当前文件夹的模型 / Lora / 强度词表（不阻塞弹窗）
+
   const token = ++S.metaToken;
   try {
     const m = await api('/api/meta?path=' + enc(it.path));
@@ -944,6 +1078,7 @@ async function showModal(i) {
 async function closeModal() {
   if (!S.modalOpen) return;
   S.modalOpen = false;
+  closeGenPicker();
   $('#mask').classList.remove('on');
   await persistModal();
 }

@@ -465,6 +465,91 @@ def _anno_all():
     return _anno_cache["data"]
 
 
+_vocab_cache: dict = {}
+
+
+def folder_vocab(folder):
+    """同一文件夹内「检测值 + 标注值」的模型 / Lora / 强度词表（不跨父子级）。
+
+    每次按目录现状计算，删掉图片后对应项也会跟着消失；按
+    (目录 mtime, 文件数, 标注文件 mtime) 做缓存键，没变化时直接命中。
+    """
+    folder = os.path.abspath(folder)
+    try:
+        st = os.stat(folder)
+        names = sorted(n for n in os.listdir(folder)
+                       if os.path.splitext(n)[1].lower() in IMG_EXTS
+                       and os.path.isfile(os.path.join(folder, n)))
+    except Exception:
+        return {"models": [], "loras": [], "strengths": []}
+    try:
+        anno_sig = os.stat(ANNO_PATH).st_mtime_ns
+    except Exception:
+        anno_sig = 0
+    sig = (st.st_mtime_ns, tuple(names), anno_sig)
+    hit = _vocab_cache.get(folder)
+    if hit and hit[0] == sig:
+        return hit[1]
+
+    counts = {"models": {}, "loras": {}, "strengths": {}}
+
+    def add(bucket, value):
+        if value is None or value == "":
+            return
+        counts[bucket][value] = counts[bucket].get(value, 0) + 1
+
+    for name in names:
+        fp = os.path.join(folder, name)
+        try:
+            g = read_gen_meta(fp)
+        except Exception:
+            continue
+        add("models", (g.get("model") or "").strip())
+        for lora in (g.get("loras") or []):
+            nm = (lora.get("name") or "").strip()
+            if not nm:
+                continue
+            add("loras", nm)
+            st_v = lora.get("strength")
+            if isinstance(st_v, (int, float)):
+                add("strengths", round(float(st_v), 4))
+
+    # 标注里属于「本文件夹直接包含的图片」的那些（dirname 必须完全一致）
+    # 标注键里的路径可能是 / 与 \ 混写，这里统一规范化后再比
+    want = os.path.normcase(os.path.abspath(folder))
+    for path, anno in (_anno_all() or {}).items():
+        try:
+            if os.path.normcase(os.path.abspath(os.path.dirname(path))) != want:
+                continue
+        except Exception:
+            continue
+        m_ov = anno.get("model")
+        if isinstance(m_ov, dict):
+            add("models", (m_ov.get("name") or "").strip())
+        elif isinstance(m_ov, str):
+            add("models", m_ov.strip())
+        for lora in (anno.get("loras") or []):
+            if not isinstance(lora, dict):
+                continue
+            nm = (lora.get("name") or "").strip()
+            if not nm:
+                continue
+            add("loras", nm)
+            st_v = lora.get("strength")
+            if isinstance(st_v, (int, float)):
+                add("strengths", round(float(st_v), 4))
+
+    # 名称按出现次数降序（常用的排前面），次数相同按字母序
+    models = [k for k, _ in sorted(counts["models"].items(), key=lambda kv: (-kv[1], kv[0]))]
+    loras = [k for k, _ in sorted(counts["loras"].items(), key=lambda kv: (-kv[1], kv[0]))]
+    strengths = sorted(counts["strengths"].keys())
+    data = {"models": models, "loras": loras, "strengths": strengths}
+    if len(_vocab_cache) > 500:
+        _vocab_cache.clear()
+    _vocab_cache[folder] = (sig, data)
+    return data
+
+
 def _anno_get(path):
     return _anno_all().get(path) or {}
 
@@ -1684,6 +1769,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("index.html")
         if p.startswith("/static/"):
             return self._static(p[len("/static/"):])
+
+        if p == "/api/genvocab":
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            raw = (qs.get("path") or [""])[0]
+            target = resolve_allowed(raw.strip())
+            if not target:
+                return self._err(403, "路径不可访问")
+            folder = target if os.path.isdir(target) else os.path.dirname(target)
+            if not os.path.isdir(folder):
+                return self._err(404, "目录不可访问")
+            data = folder_vocab(folder)
+            data["folder"] = folder
+            return self._send(200, data)
 
         if p == "/api/state":
             return self._send(200, {
