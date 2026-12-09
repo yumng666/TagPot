@@ -845,20 +845,14 @@ function attachPicker(input, kind, nameOf) {
   };
 
   input.addEventListener('click', () => {
-    if (input.dataset.manual === '1') return;   // 已双击进入手输模式
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (input.dataset.manual === '1') return;
-      showPicker(input, options());
-    }, 240);
+    timer = setTimeout(() => showPicker(input, options()), 240);
   });
 
-  input.addEventListener('dblclick', () => {
+  // 直接打字时收起候选（列表只在"挑选"时出现，不挡着输入）
+  input.addEventListener('input', () => {
     clearTimeout(timer);
-    input.dataset.manual = '1';
-    input.title = '手动输入模式（重新打开弹窗恢复选择器）';
     closeGenPicker();
-    input.select();
   });
 
   input.addEventListener('keydown', (e) => {
