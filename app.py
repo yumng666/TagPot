@@ -6,6 +6,7 @@
 """
 
 import ctypes
+import json
 import os
 import shutil
 import sys
@@ -33,7 +34,7 @@ except Exception as exc:  # pragma: no cover
 else:
     _IMPORT_ERROR = None
 
-VERSION = "1.1.5"
+VERSION = "1.1.6"
 TITLE = "Tag Pot"
 ICON = os.path.join(server.RES_DIR, "assets", "tagpot.ico")
 DROP_MSG = "TagPotDrop"
@@ -231,6 +232,99 @@ def _window_size():
         return 1360, 880
 
 
+# ---------------------------------------------------------------- 窗口位置记忆
+POS_PATH = os.path.join(server.DATA_DIR, "window.json")
+
+
+def _screen_metrics():
+    """整块虚拟桌面的范围（逻辑像素，与 _window_size / create_window 同一套换算）。"""
+    try:
+        u32 = ctypes.windll.user32
+        vx, vy = u32.GetSystemMetrics(76), u32.GetSystemMetrics(77)     # X/YVIRTUALSCREEN
+        vw, vh = u32.GetSystemMetrics(78), u32.GetSystemMetrics(79)     # CX/CYVIRTUALSCREEN
+        if not vw or not vh:
+            vw, vh = u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
+            vx = vy = 0
+        dpi = u32.GetDpiForSystem() if hasattr(u32, "GetDpiForSystem") else 96
+        scale = (dpi or 96) / 96.0
+        return vx / scale, vy / scale, vw / scale, vh / scale
+    except Exception:
+        return 0.0, 0.0, 1360.0, 880.0
+
+
+def _position_ok(x, y, w, h):
+    """位置是否还能用：窗口至少有一块落在当前桌面上，且足够抓取标题栏。"""
+    vx, vy, vw, vh = _screen_metrics()
+    vis_w = min(x + w, vx + vw) - max(x, vx)
+    vis_h = min(y + h, vy + vh) - max(y, vy)
+    return vis_w >= 240 and vis_h >= 120 and y >= vy - 4
+
+
+def _read_window_pos(w, h):
+    """读上次的位置；文件不存在、损坏、越界都返回 None（交给默认居中）。"""
+    try:
+        with open(POS_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        x, y = int(d["x"]), int(d["y"])
+        if abs(x) > 100000 or abs(y) > 100000 or not _position_ok(x, y, w, h):
+            raise ValueError("位置不可用")
+        return x, y
+    except FileNotFoundError:
+        return None
+    except Exception:
+        try:
+            os.remove(POS_PATH)        # 损坏或失效的记录直接清掉，下次不再回退
+        except Exception:
+            pass
+        return None
+
+
+def _save_window_pos(x, y):
+    try:
+        vx, vy, vw, vh = _screen_metrics()
+        tmp = POS_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"x": int(x), "y": int(y),
+                       "screen": [round(vx), round(vy), round(vw), round(vh)]}, f)
+        os.replace(tmp, POS_PATH)
+    except Exception:
+        pass        # 位置存不下不影响正常关闭
+
+
+def _window_is_normal():
+    """窗口当前是否处于普通状态（最大化/最小化时坐标不可靠，不记）。"""
+    try:
+        from ctypes import wintypes
+        u32 = ctypes.windll.user32
+        mine = os.getpid()
+        found = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def cb(hwnd, _lp):
+            pid = wintypes.DWORD()
+            u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == mine and u32.IsWindowVisible(hwnd) and u32.GetWindowTextLengthW(hwnd) > 0:
+                found.append(hwnd)
+            return True
+
+        u32.EnumWindows(WNDENUMPROC(cb), 0)
+        if not found:
+            return False
+
+        class WINDOWPLACEMENT(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_uint), ("flags", ctypes.c_uint),
+                        ("showCmd", ctypes.c_uint), ("ptMin", wintypes.POINT),
+                        ("ptMax", wintypes.POINT), ("rcNormal", wintypes.RECT)]
+
+        wp = WINDOWPLACEMENT()
+        wp.length = ctypes.sizeof(WINDOWPLACEMENT)
+        if not u32.GetWindowPlacement(found[0], ctypes.byref(wp)):
+            return False
+        return wp.showCmd == 1          # SW_SHOWNORMAL
+    except Exception:
+        return False
+
+
 def _selftest():
     """TAGPOT_SELFTEST=1 时，在真实窗口里跑一遍断言后自动关闭。"""
     print("SELFTEST-BOOT", flush=True)
@@ -367,6 +461,39 @@ def _claim_single_instance():
     return False
 
 
+def _bind_position_memory(win):
+    """关闭前记住位置；拖动过程中也做一次防抖保存（防强杀丢失）。"""
+    pending = {"t": None}
+
+    def save_now(x=None, y=None):
+        try:
+            if not _window_is_normal():
+                return
+            if x is None:
+                x, y = win.x, win.y
+            _save_window_pos(x, y)
+        except Exception:
+            pass
+
+    def on_closing():
+        save_now()
+
+    def on_moved(x, y):
+        t = pending.get("t")
+        if t is not None:
+            t.cancel()
+        timer = threading.Timer(0.8, lambda: save_now(x, y))
+        timer.daemon = True
+        pending["t"] = timer
+        timer.start()
+
+    try:
+        win.events.closing += on_closing
+        win.events.moved += on_moved
+    except Exception:
+        pass
+
+
 def main():
     if not _claim_single_instance():
         return 0                           # 已在运行：已切到旧窗口，本进程直接退出
@@ -397,16 +524,20 @@ def main():
     # 关掉内核自带的中键自动滚动（页面里也有一层 JS 拦截，双保险）
     os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
                           "--disable-features=MiddleClickAutoscroll")
-    webview.create_window(
+    pos = _read_window_pos(w, h)      # 无记录 / 损坏 / 越界 → None（默认居中）
+    win = webview.create_window(
         TITLE,
         url,
         width=w,
         height=h,
+        x=pos[0] if pos else None,
+        y=pos[1] if pos else None,
         min_size=(960, 600),
         background_color="#f5f8ff",
         text_select=False,
         zoomable=False,
     )
+    _bind_position_memory(win)
     _dress_titlebar()
 
     try:
