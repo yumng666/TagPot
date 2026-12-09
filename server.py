@@ -997,10 +997,13 @@ def _autowrite_tree(root):
     for r, _dirs, fs in os.walk(root):
         for f in fs:
             fp = os.path.join(r, f)
-            if (f in ("_tagpot_wtest.png",) or f.endswith(".tagpottest.png")
-                    or f.endswith(".tagpot.tmp")):
+            low = f.lower()
+            # 本软件的写入暂存 + 早期诊断图 + Windows 属性写入留下的 ~RF*.TMP 副本
+            if (f in ("_tagpot_wtest.png",) or low.endswith(".tagpottest.png")
+                    or low.endswith(".tagpot.tmp")
+                    or (low.endswith(".tmp") and "~rf" in low)):
                 try:
-                    os.remove(fp)          # 早期诊断留下的临时图，顺手清掉
+                    os.remove(fp)
                 except Exception:
                     pass
                 continue
