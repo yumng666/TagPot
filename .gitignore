@@ -5,6 +5,7 @@ dist/data/
 # 构建产物：exe 与安装包只作为 Release 资产发布，不进仓库
 build/
 dist/*.exe
+dist/*.apk
 installer/*.exe
 
 # 随项目安装的第三方依赖与构建工具
@@ -16,3 +17,11 @@ tools/
 __pycache__/
 *.pyc
 old_server_tmp.py/
+
+# Android 构建产物
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/*.iml

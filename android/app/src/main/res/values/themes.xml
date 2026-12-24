@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.TagPot" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">@color/blue_600</item>
+        <item name="colorPrimaryDark">@color/blue_700</item>
+        <item name="colorAccent">@color/blue_600</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">@color/ink_2</item>
+    </style>
+
+    <style name="PickerDialogAnim">
+        <item name="android:windowEnterAnimation">@anim/picker_in</item>
+        <item name="android:windowExitAnimation">@anim/picker_out</item>
+    </style>
+
+    <style name="CardRow">
+        <item name="android:background">@drawable/bg_row_ripple</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+</resources>

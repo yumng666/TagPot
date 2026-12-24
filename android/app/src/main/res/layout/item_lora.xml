@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="6dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <EditText
+        android:id="@+id/loraName"
+        android:layout_width="0dp"
+        android:layout_height="36dp"
+        android:layout_weight="1"
+        android:background="@drawable/bg_input"
+        android:hint="Lora"
+        android:imeOptions="actionNext"
+        android:inputType="textNoSuggestions"
+        android:paddingLeft="10dp"
+        android:paddingRight="8dp"
+        android:singleLine="true"
+        android:textColor="@color/ink"
+        android:textSize="12.5sp" />
+
+    <EditText
+        android:id="@+id/loraStr"
+        android:layout_width="58dp"
+        android:layout_height="36dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_input"
+        android:gravity="center"
+        android:inputType="numberDecimal"
+        android:singleLine="true"
+        android:textColor="@color/ink"
+        android:textSize="12.5sp" />
+
+    <ImageButton
+        android:id="@+id/loraRemove"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:layout_marginStart="2dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="remove"
+        android:padding="6dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_close" />
+</LinearLayout>

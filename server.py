@@ -17,7 +17,9 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import shutil
+import socket
 import string
 import sys
 import threading
@@ -223,6 +225,121 @@ def resolve_allowed(raw: str):
         if rp == root or rp.startswith(root + os.sep):
             return rp
     return None
+
+
+# --------------------------------------------------------------------------- 手机连接（局域网 / 虚拟网卡）
+CONNECT_PATH = os.path.join(DATA_DIR, "connect.json")
+_connect_lock = threading.Lock()
+_connect_token = None
+
+
+def get_connect_token():
+    """给手机端用的稳定连接令牌：首次生成后存进 data/connect.json，重启不变。"""
+    global _connect_token
+    with _connect_lock:
+        if _connect_token:
+            return _connect_token
+        raw = _load_json(CONNECT_PATH, None) or {}
+        tok = raw.get("token")
+        if not isinstance(tok, str) or len(tok) < 16:
+            tok = secrets.token_urlsafe(16)
+            try:
+                _save_json(CONNECT_PATH, {"token": tok})
+            except Exception:
+                pass
+        _connect_token = tok
+        return tok
+
+
+def _ip_kind(ip: str):
+    if ip.startswith("192.168."):
+        return 0, "LAN"
+    if ip.startswith("10."):
+        return 1, "LAN"
+    if ip.startswith("172."):
+        try:
+            if 16 <= int(ip.split(".")[1]) <= 31:
+                return 1, "LAN"
+        except Exception:
+            pass
+    if ip.startswith("100."):
+        try:
+            second = int(ip.split(".")[1])
+        except Exception:
+            second = -1
+        if 64 <= second <= 127:
+            return 2, "Tailscale"           # 100.64.0.0/10 组网地址
+    return 3, "Other"
+
+
+def local_ipv4s():
+    """列出本机可用于手机连接的 IPv4（局域网网卡 + Tailscale 等虚拟网卡）。"""
+    ips = set()
+    try:
+        host = socket.gethostname()
+        for info in socket.getaddrinfo(host, None, socket.AF_INET):
+            ips.add(info[4][0])
+    except Exception:
+        pass
+    # 默认出口网卡（UDP connect 不真正发包）
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("223.5.5.5", 80))
+            ips.add(s.getsockname()[0])
+        finally:
+            s.close()
+    except Exception:
+        pass
+    out = []
+    for ip in ips:
+        if not ip or ip.startswith("127.") or ip.startswith("0.") or ip.startswith("169.254."):
+            continue
+        rank, kind = _ip_kind(ip)
+        out.append((rank, ip, kind))
+    out.sort(key=lambda t: (t[0], t[1]))
+    return [(ip, kind) for _, ip, kind in out]
+
+
+def qr_svg(text: str):
+    """把文本编码成二维码 SVG（纯矢量，缩放不糊）。qrcode 不可用时返回空串。"""
+    try:
+        import qrcode
+    except Exception:
+        return ""
+    q = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    q.add_data(text)
+    q.make(fit=True)
+    matrix = q.get_matrix()
+    n = len(matrix)
+    parts = []
+    for y, row in enumerate(matrix):
+        x = 0
+        while x < n:
+            if row[x]:
+                run = 1
+                while x + run < n and row[x + run]:
+                    run += 1
+                parts.append("M%d %dh%dv1h-%dz" % (x, y, run, run))
+                x += run
+            else:
+                x += 1
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" '
+        'shape-rendering="crispEdges"><rect width="%d" height="%d" fill="#fff"/>'
+        '<path d="%s" fill="#0d1a33"/></svg>'
+    ) % (n, n, n, n, "".join(parts))
+
+
+def connect_info(port: int):
+    tok = get_connect_token()
+    urls = []
+    for ip, kind in local_ipv4s():
+        url = "http://%s:%d/?t=%s" % (ip, port, tok)
+        label = {"LAN": "局域网", "Tailscale": "Tailscale", "Other": "其他"}.get(kind, kind)
+        urls.append({"ip": ip, "kind": kind, "label": label, "url": url, "qr": qr_svg(url)})
+    # 手机 App 扫码用：App 自己识别 host/port/token，不必依赖网页
+    return {"port": port, "token": tok, "urls": urls}
 
 
 # --------------------------------------------------------------------------- 目录 / 图片
@@ -481,7 +598,7 @@ def folder_vocab(folder):
                        if os.path.splitext(n)[1].lower() in IMG_EXTS
                        and os.path.isfile(os.path.join(folder, n)))
     except Exception:
-        return {"models": [], "loras": [], "strengths": []}
+        return {"models": [], "loras": [], "strengths": [], "strengthMap": {}, "strengthDefault": {}}
     try:
         anno_sig = os.stat(ANNO_PATH).st_mtime_ns
     except Exception:
@@ -493,6 +610,7 @@ def folder_vocab(folder):
 
     counts = {"models": {}, "loras": {}, "strengths": {}}
     by_name = {}                     # lora 名字 → 用过的强度集合
+    by_name_count = {}               # lora 名字 → {强度: 次数}，用来选「预选强度」
 
     def add(bucket, value):
         if value is None or value == "":
@@ -505,6 +623,8 @@ def folder_vocab(folder):
             val = round(float(strength), 4)
             add("strengths", val)
             by_name.setdefault(name, set()).add(val)
+            cnt = by_name_count.setdefault(name, {})
+            cnt[val] = cnt.get(val, 0) + 1
 
     for name in names:
         fp = os.path.join(folder, name)
@@ -544,8 +664,15 @@ def folder_vocab(folder):
     loras = [k for k, _ in sorted(counts["loras"].items(), key=lambda kv: (-kv[1], kv[0]))]
     strengths = sorted(counts["strengths"].keys())
     strength_map = {k: sorted(v) for k, v in by_name.items() if v}
+    # 每个 Lora 的「预选强度」：用得最多的那个值；次数相同取离 1 更近的（再相同取较大的）
+    strength_default = {}
+    for k, cnt in by_name_count.items():
+        if not cnt:
+            continue
+        best = sorted(cnt.items(), key=lambda kv: (-kv[1], abs(kv[0] - 1.0), -kv[0]))[0][0]
+        strength_default[k] = best
     data = {"models": models, "loras": loras, "strengths": strengths,
-            "strengthMap": strength_map}
+            "strengthMap": strength_map, "strengthDefault": strength_default}
     if len(_vocab_cache) > 500:
         _vocab_cache.clear()
     _vocab_cache[folder] = (sig, data)
@@ -1741,6 +1868,21 @@ class Handler(BaseHTTPRequestHandler):
     def _err(self, code, msg):
         self._send(code, {"error": msg})
 
+    def _is_loopback(self):
+        ip = (self.client_address[0] if self.client_address else "") or ""
+        return ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+    def _authed(self, u):
+        """本机（WebView 桌面壳）免令牌；局域网 / 虚拟网卡来的请求必须带令牌。"""
+        if self._is_loopback():
+            return True
+        tok = self.headers.get("X-TagPot-Token") or ""
+        if not tok:
+            qs = urllib.parse.parse_qs(u.query)
+            tok = (qs.get("t") or [""])[0]
+        want = get_connect_token()
+        return bool(tok) and secrets.compare_digest(str(tok), str(want))
+
     # ---- 路由
     def do_GET(self):
         try:
@@ -1755,6 +1897,9 @@ class Handler(BaseHTTPRequestHandler):
             self._route_post()
         except Exception as e:
             self._err(500, repr(e))
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -1774,6 +1919,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("index.html")
         if p.startswith("/static/"):
             return self._static(p[len("/static/"):])
+        if p.startswith("/assets/"):
+            return self._asset(p[len("/assets/"):])
+
+        if not self._authed(u):
+            return self._err(401, "需要连接令牌")
+
+        if p == "/api/connect/info":
+            try:
+                port = int(self.server.server_address[1])
+            except Exception:
+                port = 8765
+            return self._send(200, connect_info(port))
 
         if p == "/api/genvocab":
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -1923,6 +2080,9 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         p = u.path
 
+        if not self._authed(u):
+            return self._err(401, "需要连接令牌")
+
         if p == "/api/roots":
             data = self._body()
             raw = (data.get("path") or "").strip().strip('"')
@@ -2038,6 +2198,17 @@ class Handler(BaseHTTPRequestHandler):
 
         return self._err(404, "not found")
 
+    def _asset(self, name):
+        name = name.split("?")[0].replace("\\", "/").lstrip("/")
+        full = os.path.normpath(os.path.join(ASSETS_DIR, name))
+        if not full.startswith(os.path.normpath(ASSETS_DIR)) or not os.path.isfile(full):
+            return self._err(404, "not found")
+        ext = os.path.splitext(full)[1].lower()
+        with open(full, "rb") as f:
+            data = f.read()
+        return self._send(200, data, MIME.get(ext, "application/octet-stream"),
+                          cache="public, max-age=86400")
+
     def _static(self, name):
         name = name.split("?")[0].replace("\\", "/").lstrip("/")
         full = os.path.normpath(os.path.join(WEB_DIR, name))
@@ -2063,10 +2234,20 @@ class QuietServer(ThreadingHTTPServer):
 
 
 def build_httpd(port=8765, tries=12):
-    """准备数据目录、载入配置并绑定端口。返回 (httpd, 实际端口)。"""
+    """准备数据目录、载入配置并绑定端口。返回 (httpd, 实际端口)。
+
+    绑定 0.0.0.0：本机（127.0.0.1）免令牌；局域网 / Tailscale 等虚拟网卡来的
+    请求统一走令牌校验（见 Handler._authed），这样手机扫码就能连上。
+    """
     os.makedirs(DATA_DIR, exist_ok=True)
     os.makedirs(THUMB_DIR, exist_ok=True)
     load_state()
+    for p in range(port, port + tries):
+        try:
+            return QuietServer(("0.0.0.0", p), Handler), p
+        except OSError:
+            continue
+    # 极端情况：系统禁止对外监听，退回仅本机
     for p in range(port, port + tries):
         try:
             return QuietServer(("127.0.0.1", p), Handler), p

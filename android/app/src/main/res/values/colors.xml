@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="blue_700">#1449D6</color>
+    <color name="blue_600">#1D5BFF</color>
+    <color name="blue_500">#3D76FF</color>
+    <color name="blue_300">#A9C4FF</color>
+    <color name="blue_100">#E2ECFF</color>
+    <color name="blue_50">#F1F6FF</color>
+    <color name="ink">#0D1A33</color>
+    <color name="ink_2">#56688A</color>
+    <color name="ink_3">#8B9CB8</color>
+    <color name="line">#E6EDF9</color>
+    <color name="line_2">#EFF4FC</color>
+    <color name="bg">#F5F8FF</color>
+    <color name="white">#FFFFFF</color>
+    <color name="green">#35A06A</color>
+</resources>

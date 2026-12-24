@@ -28,6 +28,7 @@ if errorlevel 1 (
   --collect-all clr_loader ^
   --collect-all pythonnet ^
   --collect-all piexif ^
+  --collect-all qrcode ^
   --distpath "%~dp0dist" ^
   --workpath "%~dp0build" ^
   "%~dp0app.py"

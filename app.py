@@ -2,7 +2,8 @@
 """Tag Pot 桌面版启动器。
 
 用 WebView2 起一个原生窗口承载界面，不打开浏览器、不显示地址栏与标签页。
-后端仍然是 server.py 里的本地 HTTP 服务，只在 127.0.0.1 上监听。
+后端仍然是 server.py 里的本地 HTTP 服务：本机 WebView 走 127.0.0.1 免令牌，
+同时监听所有网卡（局域网 / Tailscale 虚拟网卡）供手机 App 扫码连接（带令牌校验）。
 """
 
 import ctypes
@@ -34,7 +35,7 @@ except Exception as exc:  # pragma: no cover
 else:
     _IMPORT_ERROR = None
 
-VERSION = "1.1.7"
+VERSION = "1.1.8"
 TITLE = "Tag Pot"
 ICON = os.path.join(server.RES_DIR, "assets", "tagpot.ico")
 DROP_MSG = "TagPotDrop"
